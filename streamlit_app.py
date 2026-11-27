@@ -1,17 +1,9 @@
-# Main entry point for Streamlit Cloud & local deployments
+# Main entry point for Streamlit Cloud & local deployments.
+# Streamlit Cloud runs the file named in the app settings (this one);
+# all real logic lives in app.py so set_page_config is called only once.
 
-import streamlit as st
-
-# Set page configuration
-st.set_page_config(
-    page_title="SQLGPT — Natural Language SQL Assistant",
-    page_icon="🤖",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
-
-# Import and execute main entry point
 from app import main
 
 if __name__ == "__main__":
     main()
+

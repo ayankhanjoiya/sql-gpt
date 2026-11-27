@@ -23,8 +23,16 @@ from src.ui.components import (
     render_query_result_card
 )
 
-# Load environment variables
+# Load environment variables (local dev)
 load_dotenv()
+
+
+def _get_groq_key_from_secrets() -> str:
+    """Read GROQ_API_KEY from Streamlit secrets or environment."""
+    try:
+        return st.secrets.get("GROQ_API_KEY", "")
+    except Exception:
+        return os.getenv("GROQ_API_KEY", "")
 
 
 def init_session():
@@ -36,7 +44,7 @@ def init_session():
     if "viz_engine" not in st.session_state:
         st.session_state.viz_engine = VisualizationEngine()
     if "groq_api_key" not in st.session_state:
-        st.session_state.groq_api_key = os.getenv("GROQ_API_KEY", "")
+        st.session_state.groq_api_key = _get_groq_key_from_secrets()
     if "db_connected" not in st.session_state:
         st.session_state.db_connected = False
     if "db_name" not in st.session_state:
@@ -151,13 +159,25 @@ def main():
     # Active connection banner
     if st.session_state.db_connected and st.session_state.db_name:
         st.markdown(
-            f"""<div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 10px 16px; margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between;">
-                <div><span class="status-dot"></span><b>Connected Database:</b> {st.session_state.db_name} ({len(connector.schema_info)} tables)</div>
+            f"""<div class="conn-banner">
+                <span class="status-dot"></span>
+                <span><strong>{st.session_state.db_name}</strong>
+                &nbsp;·&nbsp; {len(connector.schema_info)} tables ready</span>
             </div>""",
             unsafe_allow_html=True
         )
     else:
-        st.info("👈 **Get Started:** Please connect to the Sample Database or upload an SQLite file in the sidebar.")
+        st.markdown(
+            """<div style="
+                background:rgba(66,153,225,0.05);
+                border:1px dashed rgba(99,179,237,0.2);
+                border-radius:12px; padding:16px 20px; margin-bottom:20px;
+                color:#64748B; font-size:0.88rem; text-align:center;">
+                👈 &nbsp; Connect the <strong style='color:#94A3B8;'>Sample Database</strong>
+                or upload your own SQLite file from the sidebar to get started.
+            </div>""",
+            unsafe_allow_html=True
+        )
 
     # Render Example Query Chips
     render_example_queries()

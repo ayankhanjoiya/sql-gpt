@@ -60,6 +60,10 @@ venv.bak/
 
 # Streamlit
 .streamlit/secrets.toml
+secrets.toml
+
+# Local env
+.env
 
 # IDEs
 .vscode/

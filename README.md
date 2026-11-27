@@ -1,106 +1,146 @@
-# 🤖 SQL Assistant
+# 🤖 SQL GPT
 
-[![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.io/)
-[![Python](https://img.shields.io/badge/Python-3.8+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org/)
-[![LangChain](https://img.shields.io/badge/LangChain-1C3C3C?style=for-the-badge&logo=chainlink&logoColor=white)](https://langchain.com/)
-[![Groq](https://img.shields.io/badge/Groq-FF6B35?style=for-the-badge&logoColor=white)](https://groq.com/)
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://share.streamlit.io)
+[![Python](https://img.shields.io/badge/Python-3.8+-3776AB?style=flat&logo=python&logoColor=white)](https://python.org/)
+[![LangChain](https://img.shields.io/badge/LangChain-LCEL-1C3C3C?style=flat)](https://langchain.com/)
+[![Groq](https://img.shields.io/badge/Groq-Ultra--Fast_Inference-FF6B35?style=flat)](https://groq.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> **Chat with your databases in plain English**
+> **Chat with your database in plain English — no SQL knowledge needed.**
 
-An intelligent SQL interface powered by Groq's AI models and LangChain that converts natural language questions into SQL queries and visualizations.
+SQL GPT converts natural-language questions into read-only SQL using Groq's ultra-fast LLMs, executes the query, and returns an interactive table, Plotly chart, and a concise AI summary — all with self-healing retries when the first attempt fails.
+
+---
+
+<!-- Add screenshot here once deployed -->
+<!-- ![SQL GPT Screenshot](docs/screenshot.png) -->
 
 ---
 
 ## ✨ Features
 
-- **🧠 AI-Powered**: Multiple Groq models with automatic fallback
-- **💬 Natural Language**: Ask questions in plain English
-- **📊 Smart Visualizations**: Auto-generated charts and graphs
-- **🔒 Secure**: Read-only operations with SQL injection protection
-- **🗄️ Database Support**: SQLite with more databases coming soon
+| Feature | Detail |
+|---------|--------|
+| 🧠 **Multi-model AI** | Llama 3.3 70B primary → automatic fallback to Llama 3.1 8B → Mixtral 8x7B → Gemma 2 9B |
+| 💬 **Natural language** | Ask questions like *"Top 5 customers by revenue this year"* |
+| 🔄 **Self-healing SQL** | On error, feeds the error back to the LLM and retries up to 2× |
+| 📊 **Auto visualizations** | Bar, line, pie, scatter, histogram, area, box — Plotly interactive |
+| 🔒 **Read-only safe** | AST-level SQL validation + DB-level `PRAGMA query_only` / `default_transaction_read_only` |
+| 🗄️ **Multi-DB** | SQLite (full), PostgreSQL (full), MySQL (full) |
+| ⬇️ **Export** | Download results as CSV or JSON |
+| 🗂️ **Schema explorer** | Live sidebar schema browser with column search |
 
 ---
 
 ## 🚀 Quick Start
 
-### Prerequisites
-
-- Python 3.8+
-- Groq API key ([Get free here](https://console.groq.com/))
-
-### Installation
+### 1. Clone & install
 
 ```bash
-# Clone & install
 git clone https://github.com/ayankhanjoiya/sql-gpt.git
 cd sql-gpt
 pip install -r requirements.txt
+```
 
-# Set up environment
-echo "GROQ_API_KEY=your_api_key_here" > .env
+### 2. Add your Groq API key
 
-# Run the app
+```bash
+# Option A — .env file (local dev)
+echo "GROQ_API_KEY=gsk_your_key_here" > .env
+
+# Option B — Streamlit secrets (recommended)
+cp .streamlit/secrets.toml.example .streamlit/secrets.toml
+# then edit .streamlit/secrets.toml and paste your key
+```
+
+> Get a **free** Groq key (no credit card) at [console.groq.com](https://console.groq.com)
+
+### 3. Create the sample database
+
+```bash
+python create_sample_db.py
+```
+
+### 4. Run
+
+```bash
 streamlit run streamlit_app.py
 ```
 
-Your SQL Assistant will be available at `http://localhost:8501`
+App opens at `http://localhost:8501`
 
 ---
 
-## 📖 Usage
+## ☁️ Deploy to Streamlit Community Cloud (free)
 
-1. **Enter your Groq API key** in the sidebar
-2. **Choose a database** (sample included or upload your own SQLite file)
-3. **Ask questions** like:
-   - "Show me the top 5 customers by sales"
-   - "Create a bar chart of monthly revenue"
-   - "Which products haven't been ordered recently?"
-
-### Example Queries
-
-```
-💬 "What tables are available?"
-💬 "Show me customer demographics"
-💬 "Plot sales trends over time"
-💬 "Find high-value customers"
-```
+1. Push your repo to GitHub
+2. Go to [share.streamlit.io](https://share.streamlit.io) → **New app**
+3. Set **Main file path** → `streamlit_app.py`
+4. Click **Advanced settings → Secrets** and paste:
+   ```toml
+   GROQ_API_KEY = "gsk_your_key_here"
+   ```
+5. Click **Deploy** — live in ~60 seconds 🎉
 
 ---
 
 ## 🗄️ Database Support
 
-- **✅ SQLite**: Full support (.db, .sqlite, .sqlite3)
-- **🔄 MySQL**: Coming soon
-- **🔄 PostgreSQL**: Planned
-- **🔄 SQL Server**: Planned
-
-The app includes a sample database with customers, products, orders, and employees data.
-
----
-
-## 🎨 Visualizations
-
-Request charts by mentioning keywords like:
-
-- "show me a chart"
-- "create a graph"
-- "plot the data"
-
-**Available chart types**: Bar, Pie, Line, Scatter, Histogram
+| Database | Status | Notes |
+|----------|--------|-------|
+| SQLite | ✅ Full | Upload any `.db` file, or use the included sample |
+| PostgreSQL | ✅ Full | Enter host/port/credentials in sidebar |
+| MySQL | ✅ Full | Enter host/port/credentials in sidebar |
 
 ---
 
-## ⚙️ Configuration
+## 🤖 AI Models
 
-### Environment Variables
+| Model | Role | Context |
+|-------|------|---------|
+| `llama-3.3-70b-versatile` | Primary (default) | 128k |
+| `llama-3.1-8b-instant` | Fast fallback | 128k |
+| `mixtral-8x7b-32768` | Backup | 32k |
+| `gemma2-9b-it` | Last resort | 8k |
 
-```env
-GROQ_API_KEY=your_groq_api_key_here
-STREAMLIT_SERVER_PORT=8501
+---
+
+## 📁 Project Structure
+
+```
+sql-gpt/
+├── app.py                  ← Main Streamlit app
+├── streamlit_app.py        ← Entry-point shim (Streamlit Cloud)
+├── create_sample_db.py     ← Generates sample SQLite database
+├── requirements.txt
+├── Procfile                ← Railway deploy
+├── .streamlit/
+│   ├── config.toml
+│   └── secrets.toml.example
+└── src/
+    ├── db/     base · sqlite · postgres · mysql · security
+    ├── llm/    models · sql_chain · viz_engine
+    └── ui/     styles · components
 ```
 
-### AI Models Used
+---
 
-1. **Llama 3.1 70B Versatile** (primary)
-2. **Llama 3.1 8B Instant** (fallback)
-3. **Gemma 2 9B IT** (backup)
+## ⚙️ Environment Variables
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `GROQ_API_KEY` | ✅ | Your Groq API key |
+| `DATABASE_URL` | ❌ | Optional default DB connection string |
+
+---
+
+## 🤝 Contributing
+
+PRs are welcome! Please open an issue first for large changes.
+
+---
+
+## 📄 License
+
+[MIT](LICENSE) © Ayan Khan Joiya
+

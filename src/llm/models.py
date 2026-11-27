@@ -9,40 +9,47 @@ from typing import Dict, Any, List, Optional
 from langchain_groq import ChatGroq
 
 
-# Catalog of Groq models supported by SQLGPT
+# Catalog of Groq models supported by SQLGPT (active production models)
 GROQ_MODELS: Dict[str, Dict[str, Any]] = {
-    "llama-3.3-70b-versatile": {
-        "name": "Llama 3.3 70B Versatile",
-        "description": "Primary model: State-of-the-art reasoning, optimal for complex SQL and analytical queries.",
-        "context_length": 128000,
+    "llama-3.1-8b-instant": {
+        "name": "Llama 3.1 8B Instant",
+        "description": "Primary default: Ultra-fast, universal free-tier access, optimal for high throughput SQL generation.",
+        "context_length": 131072,
         "is_default": True,
         "role": "primary"
     },
-    "llama-3.1-8b-instant": {
-        "name": "Llama 3.1 8B Instant",
-        "description": "Fast fallback: Ultra-low latency, ideal for high throughput and straightforward queries.",
-        "context_length": 128000,
+    "openai/gpt-oss-120b": {
+        "name": "GPT-OSS 120B",
+        "description": "Advanced reasoning model: 120B MoE flagship for complex multi-table joins and analytics.",
+        "context_length": 131072,
         "is_default": False,
-        "role": "fast_fallback"
+        "role": "flagship"
     },
-    "mixtral-8x7b-32768": {
-        "name": "Mixtral 8x7B MoE",
-        "description": "Backup model: High context capacity with balanced reasoning efficiency.",
-        "context_length": 32768,
+    "openai/gpt-oss-20b": {
+        "name": "GPT-OSS 20B",
+        "description": "Balanced reasoning: Lightweight MoE model with fast response and structured SQL output.",
+        "context_length": 131072,
         "is_default": False,
-        "role": "backup"
+        "role": "fast_reasoning"
     },
-    "gemma2-9b-it": {
-        "name": "Gemma 2 9B IT",
-        "description": "Alternative instruction-tuned model by Google on Groq hardware.",
-        "context_length": 8192,
+    "qwen/qwen3.8-27b": {
+        "name": "Qwen 3.8 27B",
+        "description": "High-capability reasoning model with advanced tool and structured output support.",
+        "context_length": 131072,
         "is_default": False,
-        "role": "alternative"
+        "role": "preview"
+    },
+    "llama-3.3-70b-versatile": {
+        "name": "Llama 3.3 70B Versatile",
+        "description": "Enterprise model: Heavy reasoning for analytical queries (requires funded/enterprise Groq tier).",
+        "context_length": 131072,
+        "is_default": False,
+        "role": "enterprise"
     }
 }
 
-DEFAULT_MODEL_ID = "llama-3.3-70b-versatile"
-FALLBACK_ORDER = ["llama-3.1-8b-instant", "mixtral-8x7b-32768", "gemma2-9b-it"]
+DEFAULT_MODEL_ID = "llama-3.1-8b-instant"
+FALLBACK_ORDER = ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
 
 
 def build_groq_llm(api_key: str, model_name: str, temperature: float = 0.0) -> ChatGroq:

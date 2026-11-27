@@ -40,7 +40,7 @@ def render_header() -> None:
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
                 <span class="sqlgpt-badge">⚡ Groq Inference</span>
-                <span class="sqlgpt-badge-purple">🧠 Llama 3.3 70B</span>
+                <span class="sqlgpt-badge-purple">🧠 Llama 3.1 8B</span>
                 <span class="sqlgpt-badge-blue">🔗 LangChain LCEL</span>
                 <span class="sqlgpt-badge-green">🔒 Read-Only Safe</span>
                 <span class="sqlgpt-badge-blue">📊 Auto Visualizations</span>
@@ -107,10 +107,10 @@ def render_sidebar_config(current_model_id: Optional[str] = None):
     with st.sidebar.expander("🛡️ Fallback Chain", expanded=False):
         st.markdown("""
 **Auto-fallback order:**
-1. `Llama 3.3 70B` — complex SQL
-2. `Llama 3.1 8B` — rate-limit backup
-3. `Mixtral 8x7B` — large context
-4. `Gemma 2 9B` — final safety net
+1. `Llama 3.1 8B` — ultra-fast SQL
+2. `GPT-OSS 20B` — fast MoE backup
+3. `GPT-OSS 120B` — deep reasoning
+4. `Qwen 3.8 27B` — final safety net
         """)
 
     return api_key, selected_model_id

@@ -98,10 +98,11 @@ App opens at `http://localhost:8501`
 
 | Model | Role | Context |
 |-------|------|---------|
-| `llama-3.3-70b-versatile` | Primary (default) | 128k |
-| `llama-3.1-8b-instant` | Fast fallback | 128k |
-| `mixtral-8x7b-32768` | Backup | 32k |
-| `gemma2-9b-it` | Last resort | 8k |
+| `llama-3.1-8b-instant` | Primary (default, free for all keys) | 131k |
+| `openai/gpt-oss-120b` | Flagship MoE reasoning | 131k |
+| `openai/gpt-oss-20b` | Fast reasoning fallback | 131k |
+| `qwen/qwen3.8-27b` | High capability reasoning | 131k |
+| `llama-3.3-70b-versatile` | Enterprise tier | 131k |
 
 ---
 

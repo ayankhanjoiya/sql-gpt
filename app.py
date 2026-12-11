@@ -5,9 +5,11 @@ Groq multi-model fallback, read-only security validation, and Plotly visualizati
 """
 
 from hashlib import sha256
-from html import escape
 import os
 import uuid
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from sqlalchemy.pool import NullPool
 import streamlit as st
 from dotenv import load_dotenv
 
@@ -18,14 +20,16 @@ from src.db.mysql import MySQLConnector
 from src.llm.sql_chain import SQLGenerationEngine
 from src.llm.viz_engine import VisualizationEngine
 from src.ui.styles import CUSTOM_CSS
-from src.ui.execution_tracker import ExecutionTracker, render_saved_execution
+from src.ui.execution_tracker import ExecutionTracker
 from src.ui.components import (
     render_header,
+    render_brand,
+    render_connection,
+    render_appearance,
     render_sidebar_config,
     render_schema_explorer,
     render_example_queries,
     render_query_result_card,
-    render_sql_explanation,
 )
 
 SPREADSHEET_SOURCE = "Upload CSV / Excel"
@@ -58,9 +62,10 @@ def init_session():
         st.session_state.db_name = None
 
 
-def render_spreadsheet_source(connector: SpreadsheetConnector):
+def render_spreadsheet_source(connector: SpreadsheetConnector, panel=None):
     """Import a new upload once and disconnect when the file is cleared."""
-    upload = st.sidebar.file_uploader(SPREADSHEET_SOURCE, type=["csv", "xlsx"])
+    panel = panel if panel is not None else st.sidebar
+    upload = panel.file_uploader(SPREADSHEET_SOURCE, type=["csv", "xlsx"])
     if upload is None:
         connector.disconnect()
         st.session_state.pop("spreadsheet_import", None)
@@ -79,9 +84,17 @@ def render_spreadsheet_source(connector: SpreadsheetConnector):
     st.session_state.db_connected = success
     st.session_state.db_name = upload.name if success else None
     if success:
-        st.sidebar.success(f"✅ Loaded: {upload.name}")
+        panel.success(f"✅ Loaded: {upload.name}")
     else:
-        st.sidebar.error(message)
+        panel.error(message)
+
+
+def clear_sqlite_upload():
+    """Remove an old upload after its connector has been disconnected."""
+    directory = st.session_state.pop("workspace_sqlite_directory", None)
+    st.session_state.pop("workspace_sqlite_upload", None)
+    if directory is not None:
+        directory.cleanup()
 
 
 def ensure_sample_database():
@@ -109,146 +122,122 @@ def main():
     st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
     init_session()
 
-    # Sidebar: Configuration & Models
-    api_key, selected_model_id = render_sidebar_config()
-
-    # Sidebar: Database Connection Management
-    st.sidebar.subheader("🗄️ Database Source")
-    db_source = st.sidebar.radio(
-        "Select Database Type",
-        ["Sample SQLite (Enterprise)", "Upload Custom SQLite (.db)", "PostgreSQL / MySQL",
-         SPREADSHEET_SOURCE],
-        index=0
+    # The header holds the real model selector; no duplicate model control.
+    selected_model_id = render_header()
+    render_brand()
+    connection_slot = st.sidebar.empty()
+    db_panel = st.sidebar.expander("Change database", expanded=False,
+                                   key="workspace_database_open", on_change="rerun")
+    db_source = db_panel.radio(
+        "Database source",
+        ["Sample SQLite (Enterprise)", "Upload Custom SQLite (.db)", "PostgreSQL / MySQL", SPREADSHEET_SOURCE],
+        key="workspace_db_source",
     )
 
+    # Switching the source must never leave a stale connector active.
     connector = st.session_state.connector
-
-    # Reset the active connection when crossing the spreadsheet source boundary.
-    is_spreadsheet = db_source == SPREADSHEET_SOURCE
-    if is_spreadsheet != isinstance(connector, SpreadsheetConnector):
+    previous_source = st.session_state.get("workspace_previous_source")
+    if previous_source != db_source:
         connector.disconnect()
-        connector = SpreadsheetConnector() if is_spreadsheet else SQLiteConnector()
+        connector = SpreadsheetConnector() if db_source == SPREADSHEET_SOURCE else SQLiteConnector()
         st.session_state.connector = connector
         st.session_state.db_connected = False
         st.session_state.db_name = None
         st.session_state.pop("spreadsheet_import", None)
+        clear_sqlite_upload()
+        st.session_state.workspace_previous_source = db_source
 
-    if is_spreadsheet:
-        render_spreadsheet_source(connector)
+    if db_source == SPREADSHEET_SOURCE:
+        render_spreadsheet_source(connector, db_panel)
     elif db_source == "Sample SQLite (Enterprise)":
         sample_path = ensure_sample_database()
-        # Auto-connect if not connected yet or on explicit click
-        if not st.session_state.db_connected and not st.session_state.db_name:
+        reconnect = db_panel.button("Reconnect sample database", use_container_width=True)
+        if reconnect or not st.session_state.db_connected:
             success, msg = connector.connect(sample_path)
-            if success:
-                st.session_state.db_connected = True
-                st.session_state.db_name = "Enterprise Sample DB (Customers, Orders, Products)"
-
-        if st.sidebar.button("⚡ Reconnect Sample DB", use_container_width=True):
-            success, msg = connector.connect(sample_path)
-            if success:
-                st.session_state.db_connected = True
-                st.session_state.db_name = "Enterprise Sample DB (Customers, Orders, Products)"
-                st.sidebar.success("✅ Connected to Sample Database")
-            else:
-                st.sidebar.error(f"Connection error: {msg}")
-
+            st.session_state.db_connected = success
+            st.session_state.db_name = "Enterprise Sample DB" if success else None
+            if not success:
+                db_panel.error(msg)
     elif db_source == "Upload Custom SQLite (.db)":
-        uploaded_file = st.sidebar.file_uploader(
-            "Upload SQLite File",
-            type=["db", "sqlite", "sqlite3"],
-            help="Upload your own database to query (Max 100MB)"
-        )
-        if uploaded_file:
-            save_path = "uploaded_custom.db"
-            with open(save_path, "wb") as f:
-                f.write(uploaded_file.getbuffer())
-            success, msg = connector.connect(save_path)
-            if success:
-                st.session_state.db_connected = True
-                st.session_state.db_name = uploaded_file.name
-                st.sidebar.success(f"✅ Loaded: {uploaded_file.name}")
-            else:
-                st.sidebar.error(f"Failed to load: {msg}")
-
+        uploaded_file = db_panel.file_uploader("Upload SQLite file", type=["db", "sqlite", "sqlite3"],
+                                             help="Upload your own SQLite database.")
+        if uploaded_file is not None:
+            identity = (uploaded_file.name, sha256(uploaded_file.getbuffer()).digest())
+            if identity != st.session_state.get("workspace_sqlite_upload"):
+                # A rerun must not reconnect to a shared upload file from another session.
+                connector.disconnect()
+                clear_sqlite_upload()
+                directory = None
+                try:
+                    directory = TemporaryDirectory(prefix="sqlgpt-sqlite-")
+                    save_path = Path(directory.name) / "uploaded_custom.db"
+                    save_path.write_bytes(uploaded_file.getvalue())
+                    success, msg = connector.connect(str(save_path), poolclass=NullPool)
+                except OSError:
+                    success, msg = False, "Could not save the uploaded SQLite file."
+                st.session_state.db_connected = success
+                st.session_state.db_name = uploaded_file.name if success else None
+                if success:
+                    st.session_state.workspace_sqlite_upload = identity
+                    st.session_state.workspace_sqlite_directory = directory
+                else:
+                    connector.disconnect()
+                    if directory is not None:
+                        directory.cleanup()
+                    db_panel.error(msg)
+        elif st.session_state.get("workspace_sqlite_upload") is not None:
+            connector.disconnect()
+            clear_sqlite_upload()
+            st.session_state.db_connected = False
+            st.session_state.db_name = None
     elif db_source == "PostgreSQL / MySQL":
-        engine_type = st.sidebar.selectbox("Dialect", ["PostgreSQL", "MySQL"])
-        host = st.sidebar.text_input("Host", "localhost")
-        port = st.sidebar.number_input("Port", value=5432 if engine_type == "PostgreSQL" else 3306)
-        db = st.sidebar.text_input("Database Name", "")
-        user = st.sidebar.text_input("Username", "")
-        pwd = st.sidebar.text_input("Password", type="password")
+        engine_type = db_panel.selectbox("Dialect", ["PostgreSQL", "MySQL"])
+        host = db_panel.text_input("Host", "localhost")
+        port = db_panel.number_input("Port", min_value=1, max_value=65535,
+                                     value=5432 if engine_type == "PostgreSQL" else 3306,
+                                     key=f"workspace_port_{engine_type}")
+        db = db_panel.text_input("Database name", "")
+        user = db_panel.text_input("Username", "")
+        pwd = db_panel.text_input("Password", type="password")
+        if db_panel.button("Connect to server", use_container_width=True):
+            connector.disconnect()
+            connector = PostgreSQLConnector() if engine_type == "PostgreSQL" else MySQLConnector()
+            st.session_state.connector = connector
+            success, msg = connector.connect(host=host, port=port, database=db, username=user, password=pwd)
+            st.session_state.db_connected = success
+            st.session_state.db_name = f"{engine_type}: {db}@{host}" if success else None
+            if not success:
+                db_panel.error(f"Connection failed: {msg}")
 
-        if st.sidebar.button("🔗 Connect to Server", use_container_width=True):
-            if engine_type == "PostgreSQL":
-                st.session_state.connector = PostgreSQLConnector()
-            else:
-                st.session_state.connector = MySQLConnector()
-
-            connector = st.session_state.connector
-            success, msg = connector.connect(
-                host=host, port=port, database=db, username=user, password=pwd
-            )
-            if success:
-                st.session_state.db_connected = True
-                st.session_state.db_name = f"{engine_type}: {db}@{host}"
-                st.sidebar.success(f"✅ Connected to {engine_type}")
-            else:
-                st.sidebar.error(f"Connection failed: {msg}")
-
-    # Sidebar: Schema Explorer
+    connected = st.session_state.db_connected
+    render_connection(st.session_state.db_name, connector.schema_info, connected, target=connection_slot)
     render_schema_explorer(connector.schema_info)
-
-    # Main Application Interface
-    render_header()
-
-    # Active connection banner
-    if st.session_state.db_connected and st.session_state.db_name:
-        st.markdown(
-            f"""<div class="conn-banner">
-                <span class="status-dot"></span>
-                <span><strong>{escape(st.session_state.db_name)}</strong>
-                &nbsp;·&nbsp; {len(connector.schema_info)} tables ready</span>
-            </div>""",
-            unsafe_allow_html=True
-        )
-    else:
-        st.markdown(
-            """<div style="
-                background:rgba(66,153,225,0.05);
-                border:1px dashed rgba(99,179,237,0.2);
-                border-radius:12px; padding:16px 20px; margin-bottom:20px;
-                color:#64748B; font-size:0.88rem; text-align:center;">
-                👈 &nbsp; Connect the <strong style='color:#94A3B8;'>Sample Database</strong>
-                or upload your own SQLite file from the sidebar to get started.
-            </div>""",
-            unsafe_allow_html=True
-        )
-
-    # Render Example Query Chips
-    render_example_queries()
-
-    st.markdown("---")
+    api_key, _ = render_sidebar_config(selected_model_id)
+    render_appearance()
+    render_connection(st.session_state.db_name, connector.schema_info, connected)
+    if not st.session_state.chat_history:
+        render_example_queries(sample=connected and db_source == "Sample SQLite (Enterprise)")
 
     # Chat history display & actions
     if st.session_state.chat_history:
-        col_clear, _ = st.columns([1, 6])
-        if col_clear.button("🗑️ Clear History"):
+        _, col_clear = st.columns([3, 1])
+        if col_clear.button("Clear conversation"):
             st.session_state.chat_history = []
             st.rerun()
 
         for message in st.session_state.chat_history:
             if message["role"] == "user":
                 with st.chat_message("user"):
-                    st.markdown(f"**{message['content']}**")
+                    st.markdown(message["content"].replace("$", "\\$"))
             elif message["role"] == "assistant":
                 with st.chat_message("assistant"):
-                    if message.get("execution_stages"):
-                        render_saved_execution(message["execution_stages"], message["dataframe"] is not None)
                     render_query_result_card(message, st.session_state.viz_engine, api_key, selected_model_id)
 
     # Handle Input from Chat Input or Prompt Chips
-    user_prompt = st.chat_input("Ask any question about your database (e.g., 'Show top 5 customers by sales')...")
+    def open_database_panel():
+        st.session_state.workspace_database_open = True
+
+    user_prompt = st.chat_input("Ask anything about your database…")
 
     if "submitted_prompt" in st.session_state and st.session_state["submitted_prompt"]:
         user_prompt = st.session_state["submitted_prompt"]
@@ -267,7 +256,7 @@ def main():
         st.session_state.chat_history.append({"role": "user", "content": user_prompt})
 
         with st.chat_message("user"):
-            st.markdown(f"**{user_prompt}**")
+            st.markdown(user_prompt.replace("$", "\\$"))
 
         # Execute AI SQL Generation and Self-Healing Pipeline
         with st.chat_message("assistant"):
@@ -307,11 +296,10 @@ def main():
                     "retries_used": result.get("retries_used", 0)
                 }
                 st.session_state.chat_history.append(err_payload)
-                st.error(err_payload["summary"])
-                if result.get("sql_query"):
-                    with st.expander("View Attempted SQL Query"):
-                        st.code(result["sql_query"], language="sql")
-                    render_sql_explanation(err_payload, api_key, selected_model_id)
+                render_query_result_card(err_payload, st.session_state.viz_engine, api_key, selected_model_id)
+
+    st.button("+ Attach data / change database", key="attach_data_shortcut", on_click=open_database_panel,
+              help="Opens the existing database source controls in the sidebar.")
 
 
 if __name__ == "__main__":

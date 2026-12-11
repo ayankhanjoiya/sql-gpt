@@ -8,6 +8,7 @@ import pandas as pd
 from sqlalchemy import create_engine, text, inspect
 from src.db.base import BaseDatabaseConnector
 from src.db.security import SQLSecurityValidator
+from src.execution_stages import StageCallback, track_stage
 
 
 class MySQLConnector(BaseDatabaseConnector):
@@ -77,21 +78,27 @@ class MySQLConnector(BaseDatabaseConnector):
         except Exception:
             return {}
 
-    def execute_query(self, sql_query: str, max_rows: int = 1000) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
+    def execute_query(
+        self, sql_query: str, max_rows: int = 1000, *,
+        on_stage: Optional[StageCallback] = None,
+    ) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
         """Validate and execute query on MySQL."""
         if not self.engine:
             return None, "Database not connected."
 
-        is_valid, sec_error, clean_sql = SQLSecurityValidator.validate(sql_query)
-        if not is_valid:
-            return None, f"Security Validation Rejected: {sec_error}"
+        with track_stage(on_stage, "Validation") as stage:
+            is_valid, sec_error, clean_sql = SQLSecurityValidator.validate(sql_query)
+            if not is_valid:
+                stage.outcome = "Failed"
+                return None, f"Security Validation Rejected: {sec_error}"
 
         try:
-            with self.engine.connect() as conn:
-                result = conn.execute(text(clean_sql))
-                keys = list(result.keys()) if result.keys() else []
-                rows = result.fetchmany(max_rows)
-                df = pd.DataFrame(rows, columns=keys)
+            with track_stage(on_stage, "Database execution"):
+                with self.engine.connect() as conn:
+                    result = conn.execute(text(clean_sql))
+                    keys = list(result.keys()) if result.keys() else []
+                    rows = result.fetchmany(max_rows)
+                    df = pd.DataFrame(rows, columns=keys)
                 return df, None
         except Exception as e:
             return None, f"Execution Error: {str(e)}"

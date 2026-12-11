@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional, Tuple
 import pandas as pd
 from sqlalchemy.engine import Engine
+from src.execution_stages import StageCallback
 
 
 class BaseDatabaseConnector(ABC):
@@ -38,7 +39,10 @@ class BaseDatabaseConnector(ABC):
         pass
 
     @abstractmethod
-    def execute_query(self, sql_query: str, max_rows: int = 1000) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
+    def execute_query(
+        self, sql_query: str, max_rows: int = 1000, *,
+        on_stage: Optional[StageCallback] = None,
+    ) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
         """Execute a validated read-only SQL query and return results as a DataFrame.
 
         Returns:

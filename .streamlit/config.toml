@@ -1,14 +1,33 @@
-# Streamlit Cloud Configuration
-# This file is used by Streamlit Cloud for deployment
-
-[general]
-email = ""
-
+# Native themes: both modes use the same widget and chart theme system.
 [server]
 headless = true
-enableCORS = false
-port = 8501
+enableCORS = true
+enableXsrfProtection = true
 
 [browser]
 serverAddress = "localhost"
 gatherUsageStats = false
+
+[theme]
+showSidebarBorder = true
+font = "sans serif"
+
+[theme.light]
+primaryColor = "#516787"
+backgroundColor = "#F8F9FA"
+secondaryBackgroundColor = "#EDF0F3"
+textColor = "#24272D"
+borderColor = "#D9DDE3"
+showWidgetBorder = true
+baseRadius = "0.5rem"
+chartCategoricalColors = ["#62768C", "#398D87", "#C38C58", "#8A7DA6", "#92A7B5"]
+
+[theme.dark]
+primaryColor = "#A5B8CF"
+backgroundColor = "#111216"
+secondaryBackgroundColor = "#1C1E24"
+textColor = "#E7E8EB"
+borderColor = "#353840"
+showWidgetBorder = true
+baseRadius = "0.5rem"
+chartCategoricalColors = ["#9EABC3", "#65B5A8", "#D8AD81", "#B5A4D2", "#7996AE"]

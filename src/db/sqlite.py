@@ -8,8 +8,10 @@ import os
 from typing import Dict, Any, Optional, Tuple
 import pandas as pd
 from sqlalchemy import create_engine, text, inspect, event
+from sqlalchemy.engine import URL
 from src.db.base import BaseDatabaseConnector
 from src.db.security import SQLSecurityValidator
+from src.execution_stages import StageCallback, track_stage
 
 
 class SQLiteConnector(BaseDatabaseConnector):
@@ -20,7 +22,7 @@ class SQLiteConnector(BaseDatabaseConnector):
         self.db_path: Optional[str] = None
         self.dialect_name = "sqlite"
 
-    def connect(self, db_path: str, read_only: bool = True) -> Tuple[bool, str]:
+    def connect(self, db_path: str, read_only: bool = True, *, poolclass=None) -> Tuple[bool, str]:
         """Connect to an SQLite database file."""
         try:
             self.disconnect()
@@ -32,12 +34,13 @@ class SQLiteConnector(BaseDatabaseConnector):
             abs_path = os.path.abspath(db_path).replace("\\", "/")
 
             # Cross-platform SQLite connection URL
-            connection_url = f"sqlite:///{abs_path}"
+            connection_url = URL.create("sqlite", database=abs_path)
 
             self.engine = create_engine(
                 connection_url,
                 pool_pre_ping=True,
                 pool_recycle=3600,
+                poolclass=poolclass,
                 echo=False
             )
 
@@ -103,22 +106,28 @@ class SQLiteConnector(BaseDatabaseConnector):
             self.schema_info = {}
             return {}
 
-    def execute_query(self, sql_query: str, max_rows: int = 1000) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
+    def execute_query(
+        self, sql_query: str, max_rows: int = 1000, *,
+        on_stage: Optional[StageCallback] = None,
+    ) -> Tuple[Optional[pd.DataFrame], Optional[str]]:
         """Validate safety and execute read-only query on SQLite engine."""
         if not self.engine:
             return None, "Database is not connected."
 
         # Run multi-tier security validation
-        is_valid, sec_error, clean_sql = SQLSecurityValidator.validate(sql_query)
-        if not is_valid:
-            return None, f"Security Validation Rejected: {sec_error}"
+        with track_stage(on_stage, "Validation") as stage:
+            is_valid, sec_error, clean_sql = SQLSecurityValidator.validate(sql_query)
+            if not is_valid:
+                stage.outcome = "Failed"
+                return None, f"Security Validation Rejected: {sec_error}"
 
         try:
-            with self.engine.connect() as conn:
-                result = conn.execute(text(clean_sql))
-                keys = list(result.keys()) if result.keys() else []
-                rows = result.fetchmany(max_rows)
-                df = pd.DataFrame(rows, columns=keys)
+            with track_stage(on_stage, "Database execution"):
+                with self.engine.connect() as conn:
+                    result = conn.execute(text(clean_sql))
+                    keys = list(result.keys()) if result.keys() else []
+                    rows = result.fetchmany(max_rows)
+                    df = pd.DataFrame(rows, columns=keys)
                 return df, None
         except Exception as e:
             return None, f"Execution Error: {str(e)}"

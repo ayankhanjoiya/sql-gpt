@@ -152,3 +152,11 @@ PRs are welcome! Please open an issue first for large changes.
 
 [MIT](LICENSE) © Ayan Khan Joiya
 
+
+## Data workspace interface
+
+The application retains its Streamlit entry point and the existing Text-to-SQL pipeline. The workspace provides a compact database sidebar, model selector in the header, and per-response Insights / SQL / Data / Chart / Execution tabs. Open **Change database** or use **Attach data / change database** to choose SQLite, CSV/Excel, PostgreSQL or MySQL. The API key is in the sidebar's **Settings** section. SQL explanations are requested on demand from the SQL tab; the execution tab shows the measured stages. CSV and JSON exports retain original result precision.
+
+Run from the extracted project folder with `python -m pip install -r requirements.txt` and `python -m streamlit run streamlit_app.py --server.port 8502` (or choose another available port). Streamlit 1.55+ is required for state-aware tabs; the upper bound keeps the requirement within the Python 3.10-compatible release family. Use the app's top-right **⋮** menu to choose Light, Dark or System. Native theme switching avoids partially recolored widgets; the sidebar Appearance section points to this control. No additional framework or persistent chat history is included.
+
+This is a college-project prototype. The original SQL validator and LLM prompts are retained; they do not guarantee perfect security or answer accuracy. Existing model requests can transmit schema, selected sample rows and result previews to Groq. Use non-sensitive demonstration data, least-privilege database accounts, and review generated SQL and summaries. No live Groq or external server testing is asserted by this UI update.

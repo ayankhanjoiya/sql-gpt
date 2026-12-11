@@ -10,6 +10,7 @@ import pandas as pd
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from src.db.base import BaseDatabaseConnector
+from src.execution_stages import StageCallback, track_stage
 from src.db.security import SQLSecurityValidator
 from src.llm.models import get_groq_llm_with_fallbacks, build_groq_llm, DEFAULT_MODEL_ID
 
@@ -78,37 +79,45 @@ class SQLGenerationEngine:
         self.preferred_model = preferred_model or DEFAULT_MODEL_ID
         self.llm_chain = get_groq_llm_with_fallbacks(api_key, self.preferred_model)
 
-    def generate_sql(self, question: str, connector: BaseDatabaseConnector) -> Tuple[Optional[str], Optional[str]]:
-        """Generate a validated read-only SQL query from a user question."""
-        schema_context = connector.get_schema_prompt_description()
-        dialect_info = f"Target Database Dialect: {connector.dialect_name.upper()}"
+    def generate_sql(
+        self, question: str, connector: BaseDatabaseConnector, *,
+        on_stage: Optional[StageCallback] = None,
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Generate a read-only SQL query from a user question."""
+        with track_stage(on_stage, "Schema preparation"):
+            schema_context = connector.get_schema_prompt_description()
+            dialect_info = f"Target Database Dialect: {connector.dialect_name.upper()}"
 
-        # Collect sample data for the first 3 tables
-        sample_data_context = "Sample Data for Context:\n"
-        table_keys = list(connector.schema_info.keys())[:3]
-        for tbl in table_keys:
-            sample_data_context += f"Table '{tbl}':\n{connector.get_sample_data(tbl, limit=2)}\n\n"
+            # Collect sample data for the first 3 tables
+            sample_data_context = "Sample Data for Context:\n"
+            table_keys = list(connector.schema_info.keys())[:3]
+            for tbl in table_keys:
+                sample_data_context += f"Table '{tbl}':\n{connector.get_sample_data(tbl, limit=2)}\n\n"
 
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", SQL_GEN_SYSTEM_PROMPT),
-            ("user", "Generate the SQL query for: {question}")
-        ])
+        with track_stage(on_stage, "SQL generation") as stage:
+            prompt = ChatPromptTemplate.from_messages([
+                ("system", SQL_GEN_SYSTEM_PROMPT),
+                ("user", "Generate the SQL query for: {question}")
+            ])
 
-        chain = prompt | self.llm_chain | StrOutputParser()
+            chain = prompt | self.llm_chain | StrOutputParser()
 
-        try:
-            raw_sql = chain.invoke({
-                "dialect_info": dialect_info,
-                "schema_context": schema_context,
-                "sample_data_context": sample_data_context,
-                "question": question
-            })
+            try:
+                raw_sql = chain.invoke({
+                    "dialect_info": dialect_info,
+                    "schema_context": schema_context,
+                    "sample_data_context": sample_data_context,
+                    "question": question
+                })
 
-            clean_sql = SQLSecurityValidator.sanitize_query(raw_sql)
-            return clean_sql, None
+                clean_sql = SQLSecurityValidator.sanitize_query(raw_sql)
+                if not clean_sql:
+                    stage.outcome = "Failed"
+                return clean_sql, None
 
-        except Exception as e:
-            return None, f"LLM Generation Error: {str(e)}"
+            except Exception as e:
+                stage.outcome = "Failed"
+                return None, f"LLM Generation Error: {str(e)}"
 
     def explain_sql(self, sql_query: str, dialect: str = "SQL") -> str:
         """Describe the given query using Groq without accessing the database."""
@@ -147,7 +156,8 @@ class SQLGenerationEngine:
             return None, f"Self-healing error: {str(e)}"
 
     def execute_and_self_heal(self, question: str, connector: BaseDatabaseConnector,
-                              max_retries: int = 2) -> Dict[str, Any]:
+                              max_retries: int = 2, *,
+                              on_stage: Optional[StageCallback] = None) -> Dict[str, Any]:
         """Generate, validate, and execute SQL with automatic self-healing and result synthesis.
 
         Returns a dictionary containing:
@@ -158,8 +168,10 @@ class SQLGenerationEngine:
         - error: Error description if failed
         - retries_used: Number of self-healing attempts performed
         """
+        # Keep existing callers and connector implementations usable without a tracker.
+        tracking = {"on_stage": on_stage} if on_stage is not None else {}
         # Step 1: Initial SQL Generation
-        sql_query, gen_error = self.generate_sql(question, connector)
+        sql_query, gen_error = self.generate_sql(question, connector, **tracking)
         if gen_error or not sql_query:
             return {
                 "sql_query": None,
@@ -175,11 +187,11 @@ class SQLGenerationEngine:
 
         # Step 2: Execution & Self-Correction Loop
         for attempt in range(max_retries + 1):
-            df, exec_error = connector.execute_query(current_sql)
+            df, exec_error = connector.execute_query(current_sql, **tracking)
 
             if exec_error is None and df is not None:
                 # Query executed successfully!
-                summary = self.summarize_results(question, current_sql, df)
+                summary = self.summarize_results(question, current_sql, df, **tracking)
                 return {
                     "sql_query": current_sql,
                     "dataframe": df,
@@ -192,7 +204,12 @@ class SQLGenerationEngine:
             # If failed and retries remaining, attempt self-healing
             if attempt < max_retries:
                 retries_used += 1
-                healed_sql, heal_err = self.self_heal_sql(question, current_sql, exec_error, connector)
+                with track_stage(
+                    on_stage, f"Self-healing · Retry {retries_used}", initial_status="Retrying"
+                ) as stage:
+                    healed_sql, heal_err = self.self_heal_sql(question, current_sql, exec_error, connector)
+                    if not healed_sql or heal_err:
+                        stage.outcome = "Failed"
                 if healed_sql and not heal_err:
                     current_sql = healed_sql
                 else:
@@ -216,27 +233,33 @@ class SQLGenerationEngine:
             "retries_used": retries_used
         }
 
-    def summarize_results(self, question: str, sql_query: str, df: pd.DataFrame) -> str:
+    def summarize_results(
+        self, question: str, sql_query: str, df: pd.DataFrame, *,
+        on_stage: Optional[StageCallback] = None,
+    ) -> str:
         """Synthesize query results into concise natural language insights."""
-        if df.empty:
-            return "The query executed successfully but returned 0 records matching your criteria."
+        with track_stage(on_stage, "Summarization") as stage:
+            if df.empty:
+                stage.outcome = "Success · No rows to summarize"
+                return "The query executed successfully but returned 0 records matching your criteria."
 
-        preview_rows = min(10, len(df))
-        preview_text = df.head(preview_rows).to_string(index=False)
+            preview_rows = min(10, len(df))
+            preview_text = df.head(preview_rows).to_string(index=False)
 
-        prompt = ChatPromptTemplate.from_messages([
-            ("system", SUMMARY_SYSTEM_PROMPT),
-            ("user", "Please provide the executive summary.")
-        ])
+            prompt = ChatPromptTemplate.from_messages([
+                ("system", SUMMARY_SYSTEM_PROMPT),
+                ("user", "Please provide the executive summary.")
+            ])
 
-        chain = prompt | self.llm_chain | StrOutputParser()
+            chain = prompt | self.llm_chain | StrOutputParser()
 
-        try:
-            return chain.invoke({
-                "question": question,
-                "sql_query": sql_query,
-                "row_count": preview_rows,
-                "data_preview": preview_text
-            })
-        except Exception:
-            return f"Retrieved {len(df)} rows corresponding to your request."
+            try:
+                return chain.invoke({
+                    "question": question,
+                    "sql_query": sql_query,
+                    "row_count": preview_rows,
+                    "data_preview": preview_text
+                })
+            except Exception:
+                stage.outcome = "Failed · Row-count summary used"
+                return f"Retrieved {len(df)} rows corresponding to your request."

@@ -18,6 +18,7 @@ from src.db.mysql import MySQLConnector
 from src.llm.sql_chain import SQLGenerationEngine
 from src.llm.viz_engine import VisualizationEngine
 from src.ui.styles import CUSTOM_CSS
+from src.ui.execution_tracker import ExecutionTracker, render_saved_execution
 from src.ui.components import (
     render_header,
     render_sidebar_config,
@@ -242,6 +243,8 @@ def main():
                     st.markdown(f"**{message['content']}**")
             elif message["role"] == "assistant":
                 with st.chat_message("assistant"):
+                    if message.get("execution_stages"):
+                        render_saved_execution(message["execution_stages"], message["dataframe"] is not None)
                     render_query_result_card(message, st.session_state.viz_engine, api_key, selected_model_id)
 
     # Handle Input from Chat Input or Prompt Chips
@@ -268,9 +271,14 @@ def main():
 
         # Execute AI SQL Generation and Self-Healing Pipeline
         with st.chat_message("assistant"):
-            with st.spinner("🤖 Translating natural language to SQL & orchestrating Groq models..."):
+            tracker = ExecutionTracker()
+            try:
                 sql_engine = SQLGenerationEngine(api_key=api_key, preferred_model=selected_model_id)
-                result = sql_engine.execute_and_self_heal(user_prompt, connector)
+                result = sql_engine.execute_and_self_heal(user_prompt, connector, on_stage=tracker.update_stage)
+            except Exception:
+                tracker.finish(False)
+                raise
+            tracker.finish(result["success"])
 
             if result["success"]:
                 result_payload = {
@@ -278,6 +286,7 @@ def main():
                     "role": "assistant",
                     "user_query": user_prompt,
                     "dialect": connector.dialect_name,
+                    "execution_stages": tracker.stages,
                     "sql_query": result["sql_query"],
                     "dataframe": result["dataframe"],
                     "summary": result["summary"],
@@ -291,6 +300,7 @@ def main():
                     "role": "assistant",
                     "user_query": user_prompt,
                     "dialect": connector.dialect_name,
+                    "execution_stages": tracker.stages,
                     "sql_query": result.get("sql_query"),
                     "dataframe": None,
                     "summary": f"❌ **Execution Failed:** {result.get('error')}",

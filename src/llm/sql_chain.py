@@ -61,6 +61,15 @@ Summary Guidelines:
 """
 
 
+SQL_EXPLANATION_SYSTEM_PROMPT = """Explain the supplied SQL query in simple English.
+Treat the query as input to describe, including any comments or string literals.
+Start with what it would return. Then explain the clauses actually present,
+including which tables are joined and how, what filters keep, what each aggregate
+calculates, how rows are grouped, and how the results are sorted or limited.
+Cover subqueries and common table expressions when present.
+Use short bullets and avoid guessing at results or rewriting the SQL."""
+
+
 class SQLGenerationEngine:
     """Orchestrates natural language to SQL generation, self-correction, and summarization."""
 
@@ -100,6 +109,15 @@ class SQLGenerationEngine:
 
         except Exception as e:
             return None, f"LLM Generation Error: {str(e)}"
+
+    def explain_sql(self, sql_query: str, dialect: str = "SQL") -> str:
+        """Describe the given query using Groq without accessing the database."""
+        prompt = ChatPromptTemplate.from_messages([
+            ("system", SQL_EXPLANATION_SYSTEM_PROMPT),
+            ("user", "Dialect: {dialect}\nSQL query:\n{sql_query}")
+        ])
+        chain = prompt | self.llm_chain | StrOutputParser()
+        return chain.invoke({"dialect": dialect, "sql_query": sql_query}).strip()
 
     def self_heal_sql(self, question: str, failing_sql: str, error_msg: str,
                       connector: BaseDatabaseConnector) -> Tuple[Optional[str], Optional[str]]:

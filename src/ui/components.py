@@ -8,6 +8,7 @@ import streamlit as st
 import pandas as pd
 from typing import Dict, Any, Optional
 from src.llm.models import GROQ_MODELS, DEFAULT_MODEL_ID
+from src.llm.sql_chain import SQLGenerationEngine
 from src.llm.viz_engine import VisualizationEngine
 
 
@@ -188,7 +189,32 @@ def render_example_queries() -> None:
 
 # ── Result card ───────────────────────────────────────────────────────────────
 
-def render_query_result_card(entry: Dict[str, Any], viz_engine: VisualizationEngine) -> None:
+def render_sql_explanation(entry: Dict[str, Any], api_key: str, model_id: Optional[str]) -> None:
+    """Explain one historical query on demand and retain the text on its entry."""
+    if st.button("Explain SQL", key=f"explain_{entry['id']}") and not entry.get("sql_explanation"):
+        if not api_key:
+            st.warning("Provide your Groq API key to explain this query.")
+        else:
+            try:
+                with st.spinner("Explaining SQL…"):
+                    engine = SQLGenerationEngine(api_key=api_key, preferred_model=model_id)
+                    explanation = engine.explain_sql(entry["sql_query"], entry.get("dialect", "SQL"))
+                if explanation:
+                    entry["sql_explanation"] = explanation
+                else:
+                    st.warning("No explanation was returned. Try again.")
+            except Exception:
+                st.error("Could not explain this SQL query. Try again.")
+
+    if entry.get("sql_explanation"):
+        with st.expander("SQL explanation", expanded=True):
+            st.markdown(entry["sql_explanation"])
+
+
+def render_query_result_card(
+    entry: Dict[str, Any], viz_engine: VisualizationEngine,
+    api_key: str = "", model_id: Optional[str] = None,
+) -> None:
     """Render the full result card: summary → SQL → table → chart."""
 
     retries = entry.get("retries_used", 0)
@@ -213,6 +239,7 @@ def render_query_result_card(entry: Dict[str, Any], viz_engine: VisualizationEng
     if sql_query:
         with st.expander("💻 Generated SQL", expanded=False):
             st.code(sql_query, language="sql")
+        render_sql_explanation(entry, api_key, model_id)
 
     # ── Data table
     df = entry.get("dataframe")
@@ -230,6 +257,7 @@ def render_query_result_card(entry: Dict[str, Any], viz_engine: VisualizationEng
             data=df.to_csv(index=False).encode("utf-8"),
             file_name="sqlgpt_results.csv",
             mime="text/csv",
+            key=f"csv_{entry['id']}",
             use_container_width=True,
         )
         dl2.download_button(
@@ -237,6 +265,7 @@ def render_query_result_card(entry: Dict[str, Any], viz_engine: VisualizationEng
             data=df.to_json(orient="records", indent=2).encode("utf-8"),
             file_name="sqlgpt_results.json",
             mime="application/json",
+            key=f"json_{entry['id']}",
             use_container_width=True,
         )
 
@@ -292,4 +321,4 @@ def render_query_result_card(entry: Dict[str, Any], viz_engine: VisualizationEng
                 title=f"{query_text[:55]}…" if len(query_text) > 55 else query_text,
             )
             if fig:
-                st.plotly_chart(fig, use_container_width=True)
+                st.plotly_chart(fig, use_container_width=True, key=f"chart_{entry['id']}")

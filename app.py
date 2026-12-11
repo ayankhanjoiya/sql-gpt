@@ -24,6 +24,7 @@ from src.ui.components import (
     render_schema_explorer,
     render_example_queries,
     render_query_result_card,
+    render_sql_explanation,
 )
 
 SPREADSHEET_SOURCE = "Upload CSV / Excel"
@@ -241,7 +242,7 @@ def main():
                     st.markdown(f"**{message['content']}**")
             elif message["role"] == "assistant":
                 with st.chat_message("assistant"):
-                    render_query_result_card(message, st.session_state.viz_engine)
+                    render_query_result_card(message, st.session_state.viz_engine, api_key, selected_model_id)
 
     # Handle Input from Chat Input or Prompt Chips
     user_prompt = st.chat_input("Ask any question about your database (e.g., 'Show top 5 customers by sales')...")
@@ -276,18 +277,20 @@ def main():
                     "id": str(uuid.uuid4())[:8],
                     "role": "assistant",
                     "user_query": user_prompt,
+                    "dialect": connector.dialect_name,
                     "sql_query": result["sql_query"],
                     "dataframe": result["dataframe"],
                     "summary": result["summary"],
                     "retries_used": result["retries_used"]
                 }
                 st.session_state.chat_history.append(result_payload)
-                render_query_result_card(result_payload, st.session_state.viz_engine)
+                render_query_result_card(result_payload, st.session_state.viz_engine, api_key, selected_model_id)
             else:
                 err_payload = {
                     "id": str(uuid.uuid4())[:8],
                     "role": "assistant",
                     "user_query": user_prompt,
+                    "dialect": connector.dialect_name,
                     "sql_query": result.get("sql_query"),
                     "dataframe": None,
                     "summary": f"❌ **Execution Failed:** {result.get('error')}",
@@ -298,6 +301,7 @@ def main():
                 if result.get("sql_query"):
                     with st.expander("View Attempted SQL Query"):
                         st.code(result["sql_query"], language="sql")
+                    render_sql_explanation(err_payload, api_key, selected_model_id)
 
 
 if __name__ == "__main__":

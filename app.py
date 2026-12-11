@@ -4,12 +4,15 @@ Main application entry point orchestrating Streamlit UI, LangChain LCEL SQL Engi
 Groq multi-model fallback, read-only security validation, and Plotly visualizations.
 """
 
+from hashlib import sha256
+from html import escape
 import os
 import uuid
 import streamlit as st
 from dotenv import load_dotenv
 
 from src.db.sqlite import SQLiteConnector
+from src.db.spreadsheet import SpreadsheetConnector
 from src.db.postgres import PostgreSQLConnector
 from src.db.mysql import MySQLConnector
 from src.llm.sql_chain import SQLGenerationEngine
@@ -20,8 +23,10 @@ from src.ui.components import (
     render_sidebar_config,
     render_schema_explorer,
     render_example_queries,
-    render_query_result_card
+    render_query_result_card,
 )
+
+SPREADSHEET_SOURCE = "Upload CSV / Excel"
 
 # Load environment variables (local dev)
 load_dotenv()
@@ -49,6 +54,32 @@ def init_session():
         st.session_state.db_connected = False
     if "db_name" not in st.session_state:
         st.session_state.db_name = None
+
+
+def render_spreadsheet_source(connector: SpreadsheetConnector):
+    """Import a new upload once and disconnect when the file is cleared."""
+    upload = st.sidebar.file_uploader(SPREADSHEET_SOURCE, type=["csv", "xlsx"])
+    if upload is None:
+        connector.disconnect()
+        st.session_state.pop("spreadsheet_import", None)
+        st.session_state.db_connected = False
+        st.session_state.db_name = None
+        return
+
+    identity = (upload.name, sha256(upload.getbuffer()).digest())
+    previous_import = st.session_state.get("spreadsheet_import")
+    if previous_import is None or identity != previous_import[0]:
+        success, message = connector.import_file(upload.name, upload.getvalue())
+        st.session_state.spreadsheet_import = (identity, success, message)
+    else:
+        _, success, message = previous_import
+
+    st.session_state.db_connected = success
+    st.session_state.db_name = upload.name if success else None
+    if success:
+        st.sidebar.success(f"✅ Loaded: {upload.name}")
+    else:
+        st.sidebar.error(message)
 
 
 def ensure_sample_database():
@@ -83,13 +114,26 @@ def main():
     st.sidebar.subheader("🗄️ Database Source")
     db_source = st.sidebar.radio(
         "Select Database Type",
-        ["Sample SQLite (Enterprise)", "Upload Custom SQLite (.db)", "PostgreSQL / MySQL"],
+        ["Sample SQLite (Enterprise)", "Upload Custom SQLite (.db)", "PostgreSQL / MySQL",
+         SPREADSHEET_SOURCE],
         index=0
     )
 
     connector = st.session_state.connector
 
-    if db_source == "Sample SQLite (Enterprise)":
+    # Reset the active connection when crossing the spreadsheet source boundary.
+    is_spreadsheet = db_source == SPREADSHEET_SOURCE
+    if is_spreadsheet != isinstance(connector, SpreadsheetConnector):
+        connector.disconnect()
+        connector = SpreadsheetConnector() if is_spreadsheet else SQLiteConnector()
+        st.session_state.connector = connector
+        st.session_state.db_connected = False
+        st.session_state.db_name = None
+        st.session_state.pop("spreadsheet_import", None)
+
+    if is_spreadsheet:
+        render_spreadsheet_source(connector)
+    elif db_source == "Sample SQLite (Enterprise)":
         sample_path = ensure_sample_database()
         # Auto-connect if not connected yet or on explicit click
         if not st.session_state.db_connected and not st.session_state.db_name:
@@ -161,7 +205,7 @@ def main():
         st.markdown(
             f"""<div class="conn-banner">
                 <span class="status-dot"></span>
-                <span><strong>{st.session_state.db_name}</strong>
+                <span><strong>{escape(st.session_state.db_name)}</strong>
                 &nbsp;·&nbsp; {len(connector.schema_info)} tables ready</span>
             </div>""",
             unsafe_allow_html=True

@@ -8,6 +8,7 @@ import os
 from typing import Dict, Any, Optional, Tuple
 import pandas as pd
 from sqlalchemy import create_engine, text, inspect, event
+from sqlalchemy.engine import URL
 from src.db.base import BaseDatabaseConnector
 from src.db.security import SQLSecurityValidator
 
@@ -20,7 +21,7 @@ class SQLiteConnector(BaseDatabaseConnector):
         self.db_path: Optional[str] = None
         self.dialect_name = "sqlite"
 
-    def connect(self, db_path: str, read_only: bool = True) -> Tuple[bool, str]:
+    def connect(self, db_path: str, read_only: bool = True, *, poolclass=None) -> Tuple[bool, str]:
         """Connect to an SQLite database file."""
         try:
             self.disconnect()
@@ -32,12 +33,13 @@ class SQLiteConnector(BaseDatabaseConnector):
             abs_path = os.path.abspath(db_path).replace("\\", "/")
 
             # Cross-platform SQLite connection URL
-            connection_url = f"sqlite:///{abs_path}"
+            connection_url = URL.create("sqlite", database=abs_path)
 
             self.engine = create_engine(
                 connection_url,
                 pool_pre_ping=True,
                 pool_recycle=3600,
+                poolclass=poolclass,
                 echo=False
             )
 
